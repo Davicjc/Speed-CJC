@@ -180,6 +180,7 @@ test('resultado real é conferido e o upload do servidor prevalece', async () =>
     assert.equal(pub.location, undefined, 'link público não expõe coordenadas');
     const html = await (await fetch(`${BASE}${d.path}`)).text();
     assert.ok(html.includes('og:title'));
+    assert.ok(html.includes('footer.davicjc.com/projetos/footer-terceiros/paulog&amp;davi.js'), 'página de resultado com o footer novo');
 });
 
 test('resultado forjado (sem teste) fica marcado como não conferido', async () => {
@@ -306,4 +307,19 @@ test('o servidor registra por qual mecanismo (fetch ou XHR) cada upload foi envi
 test('conferência guarda as tentativas de upload (mbps e mecanismo) para diagnóstico', () => {
     const v = verifyAgainstServer({ upload: 7, download: null, ping: 5 }, { dlServed: 1e9, uploads: [{ mbps: 1.84, via: 'fetch' }, { mbps: 7.04, via: 'xhr' }] });
     assert.deepEqual(v.uploadAttempts, [{ mbps: 1.8, via: 'fetch' }, { mbps: 7, via: 'xhr' }]);
+});
+
+test('rodapé: todas as páginas usam o footer novo e a CSP libera só o domínio dele', async () => {
+    const TAG = 'https://footer.davicjc.com/projetos/footer-terceiros/paulog&amp;davi.js';
+    for (const p of ['/', '/privacidade.html', '/termos.html', '/como-medimos.html', '/entrar.html']) {
+        const r = await fetch(`${BASE}${p}`);
+        const t = await r.text();
+        assert.equal(r.status, 200, p);
+        assert.ok(t.includes(TAG), `${p} sem o footer novo`);
+        assert.ok(!t.includes('recursos.cjc.pics'), `${p} ainda cita o footer antigo`);
+    }
+    const csp = (await fetch(`${BASE}/`)).headers.get('content-security-policy') || '';
+    const scripts = (csp.match(/script-src ([^;]*)/) || [])[1] || '';
+    assert.ok(scripts.includes('https://footer.davicjc.com'), 'CSP precisa liberar o script do footer novo');
+    assert.ok(!csp.includes('recursos.cjc.pics'), 'CSP não deve mais liberar o domínio antigo');
 });
