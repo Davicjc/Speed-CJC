@@ -296,9 +296,34 @@ function uploadChunk(size, raw = false) {
     return blob;
 }
 
+// Dois jeitos de enviar o mesmo bloco. O WebKit (iPhone/iPad) usa um caminho interno diferente
+// para fetch+Blob e para XHR+Uint8Array; se um deles engasga numa rede, o outro costuma passar.
+async function postFetch(url, body, signal) {
+    const res = await fetch(url, { method: 'POST', body, cache: 'no-store', credentials: 'omit', signal });
+    return { status: res.status, ok: res.ok, data: res.ok ? await res.json().catch(() => null) : null };
+}
+function postXhr(url, body, signal) {
+    return new Promise((resolve, reject) => {
+        const x = new XMLHttpRequest();
+        const abortar = () => x.abort();
+        signal.addEventListener('abort', abortar, { once: true });
+        const limpar = () => signal.removeEventListener('abort', abortar);
+        x.open('POST', url);
+        x.onload = () => {
+            limpar();
+            let data = null;
+            try { data = JSON.parse(x.responseText); } catch { /* sem corpo */ }
+            resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, data });
+        };
+        x.onerror = () => { limpar(); reject(new Error('falha de rede no envio')); };
+        x.onabort = () => { limpar(); reject(new DOMException('Aborted', 'AbortError')); };
+        x.send(body);
+    });
+}
+
 // safe=true é a repetição "branda" (2 fluxos, blocos fixos de 1 MiB, sem crescer): usada quando a 1ª
 // medida saiu travada ou muito abaixo do download, em rede que engasga com rajadas grandes.
-async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, streams = 4, loaded = true, safe = false }, progress) {
+async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, streams = 4, loaded = true, safe = false, transport = 'fetch' }, progress) {
     const ctrl = new AbortController();
     activeAbort = ctrl;
     let serverMbpsNow = 0;
@@ -307,7 +332,7 @@ async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, stre
     listeners.add(onProg);
 
     // Espera o servidor zerar os contadores antes do 1º POST (elimina corrida entre WS e HTTP).
-    sendJson({ type: 'ul-begin', token, durationMs });
+    sendJson({ type: 'ul-begin', token, durationMs, via: transport });
     await waitJson('ul-ready', 1500).catch(() => {});
 
     const lp = loaded ? startLoadedPings() : null;
@@ -317,23 +342,18 @@ async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, stre
     let activeStreams = 0;
     let useRawBody = false;
     let zeroBodyHits = 0;
-    const maxStreams = Math.max(1, Math.min(safe ? 2 : streams, 6));
+    let maxStreams = Math.max(1, Math.min(streams, 6));
     const timers = [];
 
     const runStream = async () => {
         while (!stopping && !ctrl.signal.aborted) {
             const size = UPLOAD_SIZES[tier];
-            const body = uploadChunk(size, useRawBody);
+            const useXhr = transport === 'xhr';
+            const body = uploadChunk(size, useRawBody || useXhr);
             const url = `${base}/api/upload?t=${encodeURIComponent(token)}&r=${Math.random().toString(36).slice(2)}`;
             const reqT0 = now();
             try {
-                const res = await fetch(url, {
-                    method: 'POST',
-                    body,
-                    cache: 'no-store',
-                    credentials: 'omit',
-                    signal: ctrl.signal,
-                });
+                const res = await (useXhr ? postXhr : postFetch)(url, body, ctrl.signal);
                 if (res.status === 403) {
                     failure = new Error('A vaga de teste expirou');
                     stopping = true;
@@ -341,7 +361,7 @@ async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, stre
                     return;
                 }
                 if (!res.ok) { await sleep(200); continue; }
-                const data = await res.json().catch(() => null);
+                const data = res.data;
                 if (data && data.bytes === 0) {
                     zeroBodyHits++;
                     // fallback automático: se o navegador descartou o Blob, muda para Uint8Array puro
@@ -377,6 +397,18 @@ async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, stre
         const falta = maxStreams - activeStreams;
         for (let i = 0; i < falta; i++) timers.push(setTimeout(spawnStream, i * 100));
     }, 1000));
+
+    // Rede lenta ou de alta latência (4G/5G, Wi-Fi fraco, caminho com perda): cada fluxo rende pouco e 2 não
+    // bastam. Com menos de 15 Mbps medidos no servidor, abre até 4 fluxos em 1,5 s e até 6 em 3 s (o limite
+    // do navegador por site). Se o gargalo for o próprio enlace, o total medido não muda (só o enlace limita).
+    // (a repetição brando/XHR não usa a rampa: fica nos fluxos que pediu)
+    for (const [ms, alvo] of safe ? [] : [[1500, 4], [3000, 6]]) {
+        timers.push(setTimeout(() => {
+            if (stopping || ctrl.signal.aborted || serverMbpsNow >= 15) return;
+            maxStreams = Math.max(maxStreams, alvo);
+            for (let i = activeStreams; i < alvo; i++) timers.push(setTimeout(spawnStream, (i - activeStreams) * 100));
+        }, ms));
+    }
 
     const t0 = now();
     while (!ctrl.signal.aborted) {

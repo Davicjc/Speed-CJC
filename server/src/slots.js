@@ -84,7 +84,7 @@ class Session {
         const windowMs = end - from;
         if (windowMs <= 0) return null;
         const bytes = this.ulBytesBetween(from, end + BUCKET_MS);
-        return { mbps: (bytes * 8) / (windowMs * 1000), bytes, windowMs: Math.round(windowMs), totalBytes: ul.total };
+        return { mbps: (bytes * 8) / (windowMs * 1000), bytes, windowMs: Math.round(windowMs), totalBytes: ul.total, via: this.ulVia || 'fetch' };
     }
 }
 
