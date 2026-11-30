@@ -99,6 +99,7 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
                 case 'ul-begin': {
                     const s = slots.get(msg.token);
                     if (!s || s.owner !== ws) return send({ type: 'error', error: 'vaga inválida' });
+                    s.closeDownloads();
                     s.ulReset();
                     stopUl(msg.token);
                     ulTimers.set(msg.token, setInterval(() => send({ type: 'ul-progress', ...s.ulSnapshot() }), 200));

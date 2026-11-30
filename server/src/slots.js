@@ -22,6 +22,18 @@ class Session {
         this.expiresAt = Date.now() + ttlMs;
         this.ul = null;
         this.dlBytes = 0;
+        this.downloads = new Set(); // respostas de download ainda abertas
+    }
+
+    /**
+     * Derruba os downloads que sobraram quando o upload começa. O navegador
+     * (sobretudo o WebKit do iPhone/iPad) nem sempre fecha a conexão ao abortar
+     * a leitura: ela fica ocupando uma das poucas conexões por site e o envio
+     * espera na fila, ou disputa a rede com o que sobrou do download.
+     */
+    closeDownloads() {
+        for (const res of this.downloads) res.destroy();
+        this.downloads.clear();
     }
 
     ulReset() {

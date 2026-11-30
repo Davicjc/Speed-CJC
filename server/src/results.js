@@ -96,14 +96,15 @@ export function verifyAgainstServer(r, m) {
     if (r.upload != null) {
         if (!m.uploads.length) fail('upload sem medição no servidor');
         else {
-            // o upload do teste é o último medido (a etapa IPv4/IPv6 só baixa)
-            const serverUl = m.uploads[m.uploads.length - 1].mbps;
+            // O navegador repete o upload quando a 1ª medida sai ruim e informa a melhor.
+            // Vale a medida do SERVIDOR mais próxima da informada (nunca o número do cliente).
+            const serverUl = m.uploads.reduce((a, b) => (Math.abs(b.mbps - r.upload) < Math.abs(a.mbps - r.upload) ? b : a)).mbps;
             if (Math.abs(serverUl - r.upload) > Math.max(0.5, serverUl * 0.01)) out.uploadFromClient = r.upload;
             r.upload = serverUl;
         }
     } else if (m.uploads.length) {
         // se o ul-result atrasou no navegador (ex.: bufferbloat), mas o servidor mediu, aproveita a medida real
-        r.upload = m.uploads[m.uploads.length - 1].mbps;
+        r.upload = Math.max(...m.uploads.map((u) => u.mbps));
         out.uploadRecovered = true;
     }
     if (r.download != null) {

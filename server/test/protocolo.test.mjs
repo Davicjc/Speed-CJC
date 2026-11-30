@@ -3,11 +3,13 @@
 // Cobre: eco de ping via WebSocket, hora NTP, fila de vagas, download,
 // upload medido no servidor, perda UDP (WebRTC) e conferência do resultado.
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { after, before, test } from 'node:test';
 import { performance } from 'node:perf_hooks';
 import ndc from 'node-datachannel';
 import WebSocket from 'ws';
 import { subirServidor } from './servidor.mjs';
+import { verifyAgainstServer } from '../src/results.js';
 
 let srv, BASE, WS_URL;
 
@@ -233,4 +235,49 @@ test('sem login: cota diária de testes por aparelho, com teto por IP', async ()
         assert.equal((await pedir(b)).type, 'slot-granted', 'outro aparelho no mesmo IP (CGNAT) ainda testa');
         assert.equal((await pedir('aparelho-C-1234567890')).type, 'slot-denied', 'o teto por IP segura quem troca de id');
     } finally { outro.parar(); }
+});
+
+test('ul-begin derruba download que ficou aberto (não prende conexão do navegador nem disputa a rede)', async () => {
+    const s = await abrirWs();
+    const total = 200 * 1024 * 1024;
+    let sock;
+    try {
+        s.send(JSON.stringify({ type: 'slot-request' }));
+        const v = await proximoJson(s, 'slot-granted');
+        // socket cru e pausado: não lê nada, então os buffers enchem e o servidor fica esperando "drain"
+        const { hostname, port } = new URL(BASE);
+        sock = net.connect(Number(port), hostname);
+        sock.on('error', () => {});
+        await new Promise((res) => sock.once('connect', res));
+        sock.write(`GET /api/download?bytes=${total}&t=${v.token} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+        sock.pause();
+        await new Promise((r) => setTimeout(r, 500));
+        s.send(JSON.stringify({ type: 'ul-begin', token: v.token }));
+        await proximoJson(s, 'ul-ready');
+        let n = 0;
+        sock.on('data', (c) => { n += c.length; });
+        const fechou = new Promise((res) => sock.once('close', () => res('fechou')));
+        sock.resume();
+        const fim = await Promise.race([fechou, new Promise((res) => setTimeout(() => res('aberto'), 8000))]);
+        assert.equal(fim, 'fechou');
+        assert.ok(n < total / 2, `o servidor devia ter cortado o download pendente, mas entregou ${n} de ${total} bytes`);
+    } finally { if (sock) sock.destroy(); s.close(); }
+});
+
+test('upload repetido: vale a medida do servidor mais próxima da informada, nunca o número do cliente', () => {
+    const m = () => ({ dlServed: 1e9, uploads: [{ mbps: 3 }, { mbps: 42 }, { mbps: 7 }] });
+    // cliente repetiu o upload e mandou a melhor tentativa (a do meio)
+    const a = { upload: 42, download: null, ping: 5 };
+    verifyAgainstServer(a, m());
+    assert.equal(a.upload, 42);
+    // cliente forjou um valor alto: cai na medida real mais próxima, a maior que o servidor viu
+    const b = { upload: 900, download: null, ping: 5 };
+    const v = verifyAgainstServer(b, m());
+    assert.equal(b.upload, 42);
+    assert.equal(v.uploadFromClient, 900);
+    // cliente perdeu os dois ul-result: recupera a melhor medida do servidor
+    const c = { upload: null, download: null, ping: 5 };
+    const vc = verifyAgainstServer(c, m());
+    assert.equal(c.upload, 42);
+    assert.equal(vc.uploadRecovered, true);
 });
