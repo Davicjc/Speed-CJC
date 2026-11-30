@@ -31,7 +31,8 @@ export function handleDownload(req, res, url, slots, maxBytes) {
     let remaining = total;
     let offset = crypto.randomInt(0, POOL.length - CHUNK);
     let closed = false;
-    res.on('close', () => { closed = true; });
+    session.downloads.add(res);
+    res.on('close', () => { closed = true; session.downloads.delete(res); });
 
     const pump = () => {
         while (remaining > 0 && !closed) {

@@ -117,6 +117,7 @@ export async function executarTeste({ modo = 'rapido', eventos, sinal }) {
         const vaga = await M.pegarVaga((q) => ev.status(q.position === 1
             ? 'O servidor está ocupado com outros testes. Você é o próximo da fila…'
             : `O servidor está ocupado com outros testes. Você é o ${q.position}º da fila…`));
+        const vagaEm = Date.now();
         let reach = null;
         try {
             cancelou();
@@ -133,12 +134,27 @@ export async function executarTeste({ modo = 'rapido', eventos, sinal }) {
             await pausa(500); // deixa as filas da rede e as conexões do download fecharem antes do upload
             ev.etapa('upload');
             ev.status('Medindo o upload…');
-            try {
-                const ul = await M.upload({ token: vaga.token }, (x) => { ev.valor('upload', x.mbps, x.progress); ev.amostra('upload', x.mbps); });
+            const medirUpload = async (opts) => {
+                try { return await M.upload({ token: vaga.token, ...opts }, (x) => { ev.valor('upload', x.mbps, x.progress); ev.amostra('upload', x.mbps); }); }
+                catch (e) { cancelou(); return { erro: e.message }; }
+            };
+            let ul = await medirUpload();
+            // Upload que falhou ou saiu muito abaixo do download (envio preso na partida, rede que
+            // engasga com rajadas grandes): repete uma vez, de forma mais branda, e fica com a melhor medida.
+            // Só se ainda sobra tempo na vaga do servidor.
+            if ((ul.erro || (r.download >= 20 && ul.mbps < r.download * 0.15)) && Date.now() - vagaEm < 45_000) {
+                cancelou();
+                await pausa(1000);
+                ev.status('Confirmando o upload…');
+                const ul2 = await medirUpload({ safe: true });
+                if (!ul2.erro && (ul.erro || ul2.mbps > ul.mbps)) ul = ul2;
+            }
+            if (ul.erro) r.erros.push('upload: ' + ul.erro);
+            else {
                 r.upload = ul.mbps;
                 r.loadedLatency.upload = ul.loadedPing;
                 ev.valor('upload', ul.mbps, 1);
-            } catch (e) { cancelou(); r.erros.push('upload: ' + e.message); }
+            }
 
             // modo completo: download separado por IPv4 e IPv6 (mesma vaga)
             if (modo === 'completo') {

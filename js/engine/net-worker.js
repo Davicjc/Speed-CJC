@@ -216,11 +216,17 @@ async function cmdDownload({ base, token, durationMs = 10000, graceMs = 2000, st
             const res = await fetch(url(), { cache: 'no-store', signal: ctrl.signal, credentials: 'omit' });
             if (!res.ok) throw new Error(res.status === 403 ? 'A vaga de teste expirou' : `Servidor respondeu ${res.status}`);
             const reader = res.body.getReader();
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (firstByteAt == null) firstByteAt = now();
-                total += value.byteLength;
+            try {
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (firstByteAt == null) firstByteAt = now();
+                    total += value.byteLength;
+                }
+            } finally {
+                // fecha a conexão já ao terminar: o WebKit nem sempre derruba o que o abort deixou aberto,
+                // e a conexão presa atrasa o início do upload
+                reader.cancel().catch(() => {});
             }
         }
     };
@@ -290,7 +296,9 @@ function uploadChunk(size, raw = false) {
     return blob;
 }
 
-async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, streams = 4, loaded = true }, progress) {
+// safe=true é a repetição "branda" (2 fluxos, blocos fixos de 1 MiB, sem crescer): usada quando a 1ª
+// medida saiu travada ou muito abaixo do download, em rede que engasga com rajadas grandes.
+async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, streams = 4, loaded = true, safe = false }, progress) {
     const ctrl = new AbortController();
     activeAbort = ctrl;
     let serverMbpsNow = 0;
@@ -305,11 +313,11 @@ async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, stre
     const lp = loaded ? startLoadedPings() : null;
     let failure = null;
     let stopping = false;
-    let tier = 0;
+    let tier = safe ? 2 : 0;
     let activeStreams = 0;
     let useRawBody = false;
     let zeroBodyHits = 0;
-    const maxStreams = Math.max(1, Math.min(streams, 6));
+    const maxStreams = Math.max(1, Math.min(safe ? 2 : streams, 6));
     const timers = [];
 
     const runStream = async () => {
@@ -344,8 +352,8 @@ async function cmdUpload({ base, token, durationMs = 10000, graceMs = 3000, stre
                 const dt = now() - reqT0;
                 // Ajusta o tamanho do bloco à velocidade real confirmada pelo servidor:
                 // envio rápido (< 600 ms) sobe o bloco; envio demorado (> 2500 ms) reduz.
-                if (size === UPLOAD_SIZES[tier] && dt < 600 && tier < UPLOAD_SIZES.length - 1) tier++;
-                else if (size === UPLOAD_SIZES[tier] && dt > 2500 && tier > 0) tier--;
+                if (!safe && size === UPLOAD_SIZES[tier] && dt < 600 && tier < UPLOAD_SIZES.length - 1) tier++;
+                else if (!safe && size === UPLOAD_SIZES[tier] && dt > 2500 && tier > 0) tier--;
                 // Só abre mais fluxos paralelos quando o link responde sem engasgar.
                 if (dt < 800 && activeStreams < maxStreams) spawnStream();
             } catch {
