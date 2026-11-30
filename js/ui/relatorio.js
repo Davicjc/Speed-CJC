@@ -7,6 +7,7 @@ import { ICON } from '../core/icons.js';
 import { esc, fmtDataHora, fmtMbps, fmtMs, fmtNum, fmtPct } from '../core/util.js';
 import { barrasHorizontais } from './graficos.js';
 import { classificar, planoParaCliente, usos } from './qualidade.js';
+import { avisoDeRede } from './rede.js';
 
 export const NOME_MODO = { rapido: 'Teste rápido', completo: 'Diagnóstico completo' };
 
@@ -267,6 +268,8 @@ export function textoCompleto(t, { link, plano, empresa = 'Audicom Telecom', tom
     if (ver('operadora')) {
         con.push(`Operadora: ${t.isp || 'não identificada'}`);
         if (t.ip) con.push(`IP: ${t.ip}${t.ipFamily ? ` (${t.ipFamily})` : ''}`);
+        const av = avisoDeRede({ download: t.download, upload: t.upload, latUpload: ll.upload, isp: t.isp, asn: t.asn });
+        if (av) con.push(`Atenção: ${av.curto}`);
     }
     if (ver('local')) con.push(t.place && t.place.label ? `Local: ${t.place.label}${t.place.source === 'aparelho' ? ' (GPS do aparelho)' : ' (aproximado pelo IP)'}` : 'Local: sem localização');
     if (ver('aparelho')) {
@@ -373,11 +376,13 @@ export function textoZap(t, { link, plano, empresa = 'Audicom Telecom', tom = 'c
         ]);
     }
 
+    const avRede = avisoDeRede({ download: t.download, upload: t.upload, latUpload: ll.upload, isp: t.isp, asn: t.asn });
     const tipoCon = ver('aparelho') && t.connection && t.connection.type ? NOMES_CONEXAO[t.connection.type] || t.connection.type : null;
     const ipLinha = ver('operadora') && t.ip;
     const ap = ver('aparelho') ? aparelhoTexto(t.device) : null;
     secao('🌐 *Conexão*', [
         ver('operadora') && `*Operadora:* ${t.isp || 'não identificada'}`,
+        ver('operadora') && avRede && `⚠️ *Atenção:* ${avRede.curto}`,
         ipLinha && `*IP:* ${cod(t.ip)}${t.ipFamily ? ` (${t.ipFamily})` : ''}${tipoCon ? ` · *Conexão:* ${tipoCon}` : ''}`,
         ver('local') && (t.place && t.place.label ? `*Local:* ${t.place.label}${obs(t.place.source === 'aparelho' ? 'GPS' : 'pelo IP')}` : '*Local:* sem localização'),
         ap && `*Aparelho:* ${ap}`,
