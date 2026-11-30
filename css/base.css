@@ -319,6 +319,8 @@ select.entrada option { background: var(--navy-700); }
 .aviso.ruim svg { color: var(--ruim); }
 .aviso.ok { border-color: rgba(61, 214, 140, 0.35); background: var(--ok-fundo); }
 .aviso.ok svg { color: var(--ok); }
+.aviso-rede { margin: 10px 0; padding: 10px 14px; border-radius: var(--r-md); border: 1px solid rgba(245, 184, 65, 0.35); background: var(--atencao-fundo); color: var(--texto-2); font-size: var(--t-sm); line-height: 1.45; }
+.aviso-rede strong { color: var(--texto); }
 .aviso .acoes { margin-left: auto; display: flex; gap: 8px; flex-shrink: 0; }
 @media (max-width: 600px) { .aviso { flex-wrap: wrap; } .aviso .acoes { margin-left: 32px; } }
 

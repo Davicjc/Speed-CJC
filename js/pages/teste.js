@@ -11,6 +11,7 @@ import { barrasHorizontais, graficoLinhas } from '../ui/graficos.js';
 import { convidarInstalar } from '../ui/instalar.js';
 import { iniciarLocalizacao, pedirPosicao } from '../ui/localizacao.js';
 import { classificar, dicas, planoParaCliente, veredito } from '../ui/qualidade.js';
+import { avisoDeRede } from '../ui/rede.js';
 import { avaliarMtu, desenharDiag, textoCompleto, textoZap, usosHtml } from '../ui/relatorio.js';
 import { criarVelocimetro } from '../ui/velocimetro.js';
 
@@ -154,6 +155,7 @@ function limpar() {
     leituraAtiva(null);
     $('#resultado').hidden = true;
     $('#intro').hidden = false;
+    $('#r-rede')?.remove();
     if (SIMPLES) {
         document.body.classList.remove('ts-fim');
         resumoDiag.clear();
@@ -349,6 +351,10 @@ function mostrarResultado(r, amostras) {
     $('#whatsapp').hidden = true;
     $('#r-salvo').className = 'salvo';
     $('#r-salvo').innerHTML = '<span class="giro" aria-hidden="true" style="width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:giro .7s linear infinite"></span>Guardando o resultado…';
+
+    $('#r-rede')?.remove();
+    const av = avisoDeRede({ download: r.download, upload: r.upload, latUpload: r.loadedLatency && r.loadedLatency.upload, isp: quem.isp, asn: quem.asn });
+    if (av) $('#r-quando').insertAdjacentHTML('afterend', `<p class="aviso-rede" id="r-rede" role="note"><strong>${esc(av.titulo)}</strong> ${esc(av.texto)}</p>`);
 
     $('#intro').hidden = true;
     $('#resultado').hidden = false;
