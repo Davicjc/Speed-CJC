@@ -90,7 +90,7 @@ export function validateResult(body) {
  */
 export function verifyAgainstServer(r, m) {
     if (!m) return { verified: false, reason: 'sem medição correspondente no servidor' };
-    const out = { verified: true, dlServedBytes: m.dlServed, uploadsMeasured: m.uploads.length };
+    const out = { verified: true, dlServedBytes: m.dlServed, uploadsMeasured: m.uploads.length, uploadAttempts: m.uploads.map((u) => ({ mbps: Math.round(u.mbps * 10) / 10, via: u.via || 'fetch' })) };
     const fail = (reason) => { out.verified = false; out.reason = out.reason || reason; };
 
     if (r.upload != null) {

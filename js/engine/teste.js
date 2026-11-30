@@ -140,13 +140,14 @@ export async function executarTeste({ modo = 'rapido', eventos, sinal }) {
             };
             let ul = await medirUpload();
             // Upload que falhou ou saiu muito abaixo do download (envio preso na partida, rede que
-            // engasga com rajadas grandes): repete uma vez, de forma mais branda, e fica com a melhor medida.
+            // engasga com rajadas grandes): repete uma vez por outro mecanismo de envio (XHR, caminho interno
+            // diferente do fetch no WebKit) e fica com a melhor medida.
             // Só se ainda sobra tempo na vaga do servidor.
             if ((ul.erro || (r.download >= 20 && ul.mbps < r.download * 0.15)) && Date.now() - vagaEm < 45_000) {
                 cancelou();
                 await pausa(1000);
                 ev.status('Confirmando o upload…');
-                const ul2 = await medirUpload({ safe: true });
+                const ul2 = await medirUpload({ transport: 'xhr', safe: true, streams: 3 });
                 if (!ul2.erro && (ul.erro || ul2.mbps > ul.mbps)) ul = ul2;
             }
             if (ul.erro) r.erros.push('upload: ' + ul.erro);

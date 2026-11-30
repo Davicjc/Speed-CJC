@@ -281,3 +281,29 @@ test('upload repetido: vale a medida do servidor mais próxima da informada, nun
     assert.equal(c.upload, 42);
     assert.equal(vc.uploadRecovered, true);
 });
+
+test('o servidor registra por qual mecanismo (fetch ou XHR) cada upload foi enviado', async () => {
+    const s = await abrirWs();
+    try {
+        s.send(JSON.stringify({ type: 'slot-request' }));
+        const v = await proximoJson(s, 'slot-granted');
+        s.send(JSON.stringify({ type: 'ul-begin', token: v.token, via: 'xhr' }));
+        await proximoJson(s, 'ul-ready');
+        for (let i = 0; i < 4; i++) await fetch(`${BASE}/api/upload?t=${v.token}`, { method: 'POST', body: new Uint8Array(512 * 1024) });
+        s.send(JSON.stringify({ type: 'ul-end', token: v.token, graceMs: 0 }));
+        const r = await proximoJson(s, 'ul-result');
+        assert.equal(r.via, 'xhr');
+        assert.ok(r.totalBytes >= 2 * 1024 * 1024);
+        // via desconhecida cai para fetch (nunca grava texto livre do cliente)
+        s.send(JSON.stringify({ type: 'ul-begin', token: v.token, via: '<script>' }));
+        await proximoJson(s, 'ul-ready');
+        await fetch(`${BASE}/api/upload?t=${v.token}`, { method: 'POST', body: new Uint8Array(64 * 1024) });
+        s.send(JSON.stringify({ type: 'ul-end', token: v.token, graceMs: 0 }));
+        assert.equal((await proximoJson(s, 'ul-result')).via, 'fetch');
+    } finally { s.close(); }
+});
+
+test('conferência guarda as tentativas de upload (mbps e mecanismo) para diagnóstico', () => {
+    const v = verifyAgainstServer({ upload: 7, download: null, ping: 5 }, { dlServed: 1e9, uploads: [{ mbps: 1.84, via: 'fetch' }, { mbps: 7.04, via: 'xhr' }] });
+    assert.deepEqual(v.uploadAttempts, [{ mbps: 1.8, via: 'fetch' }, { mbps: 7, via: 'xhr' }]);
+});
