@@ -15,33 +15,52 @@ const BUCKET_MS = 50;
 const now = () => performance.now();
 
 class Session {
-    constructor(token, owner, ttlMs) {
+    constructor(token, owner, ttlMs, { ip = null, connId = null } = {}) {
         this.token = token;
         this.owner = owner;
+        this.ip = ip;
+        this.connId = connId;
         this.grantedAt = Date.now();
         this.expiresAt = Date.now() + ttlMs;
         this.ul = null;
+        this.ulGen = 0;
+        this.ulRecordedGen = -1;
+        this.ulVia = 'fetch';
         this.dlBytes = 0;
         this.downloads = new Set(); // respostas de download ainda abertas
+        this.uploads = new Set();   // pedidos de upload ainda abertos
     }
 
     /**
-     * Derruba os downloads que sobraram quando o upload começa. O navegador
-     * (sobretudo o WebKit do iPhone/iPad) nem sempre fecha a conexão ao abortar
-     * a leitura: ela fica ocupando uma das poucas conexões por site e o envio
+     * Derruba os downloads que sobraram quando o download termina ou o upload começa.
+     * O navegador (sobretudo o WebKit do iPhone/iPad) nem sempre fecha a conexão ao
+     * abortar a leitura: ela fica ocupando uma das poucas conexões por site e o envio
      * espera na fila, ou disputa a rede com o que sobrou do download.
      */
     closeDownloads() {
-        for (const res of this.downloads) res.destroy();
+        for (const res of this.downloads) { try { res.destroy(); } catch { /* ok */ } }
         this.downloads.clear();
     }
 
+    /**
+     * Derruba os envios (POST /api/upload) ainda abertos quando o upload termina ou
+     * recomeça. Sem isso, conexões presas em bufferbloat ficam drenando por segundos
+     * no proxy/roteador e ocupam o limite de conexões do navegador na tentativa seguinte.
+     */
+    closeUploads() {
+        for (const req of this.uploads) { try { req.destroy(); req.socket?.destroy(); } catch { /* ok */ } }
+        this.uploads.clear();
+    }
+
     ulReset() {
+        this.closeUploads();
+        this.ulGen++;
         this.ul = { start: null, last: null, total: 0, buckets: new Map(), endAt: null };
     }
 
-    ulAdd(n) {
-        if (!this.ul) this.ulReset();
+    ulAdd(n, gen = this.ulGen) {
+        if (gen !== this.ulGen) return;
+        if (!this.ul) this.ul = { start: null, last: null, total: 0, buckets: new Map(), endAt: null };
         const ul = this.ul;
         if (ul.endAt != null) return;
         const t = now();
@@ -90,7 +109,10 @@ class Session {
 
 export function createSlotManager({ max, ttlMs, log = console }) {
     const active = new Map();   // token -> Session
-    const queue = [];           // { owner, resolve }
+    const queue = [];           // { owner, notify, meta }
+    const finished = new Map(); // token -> { ip, result, expiresAt } (recuperação HTTP se o WS cair)
+    const FINISHED_TTL_MS = 60_000;
+    const FINISHED_MAX = 500;
     let served = 0;
 
     function broadcastQueue() {
@@ -99,9 +121,9 @@ export function createSlotManager({ max, ttlMs, log = console }) {
         });
     }
 
-    function grant(owner, notify) {
+    function grant(owner, notify, meta) {
         const token = crypto.randomBytes(18).toString('base64url');
-        const s = new Session(token, owner, ttlMs);
+        const s = new Session(token, owner, ttlMs, meta);
         active.set(token, s);
         served++;
         notify({ type: 'slot-granted', token, ttlMs });
@@ -111,13 +133,19 @@ export function createSlotManager({ max, ttlMs, log = console }) {
     function pump() {
         while (active.size < max && queue.length) {
             const q = queue.shift();
-            grant(q.owner, q.notify);
+            grant(q.owner, q.notify, q.meta);
         }
         broadcastQueue();
     }
 
     function release(token) {
-        if (active.delete(token)) pump();
+        const s = active.get(token);
+        if (s) {
+            s.closeDownloads();
+            s.closeUploads();
+            active.delete(token);
+            pump();
+        }
     }
 
     const sweeper = setInterval(() => {
@@ -125,14 +153,17 @@ export function createSlotManager({ max, ttlMs, log = console }) {
         for (const [token, s] of active) {
             if (s.expiresAt < t) { log.warn('[slots] vaga expirada sem liberar, recolhendo'); release(token); }
         }
+        for (const [token, f] of finished) {
+            if (f.expiresAt < t) finished.delete(token);
+        }
     }, 5000);
     sweeper.unref();
 
     return {
-        request(owner, notify) {
+        request(owner, notify, meta) {
             if (queue.some(q => q.owner === owner)) return;
-            if (active.size < max && !queue.length) { grant(owner, notify); return; }
-            queue.push({ owner, notify });
+            if (active.size < max && !queue.length) { grant(owner, notify, meta); return; }
+            queue.push({ owner, notify, meta });
             broadcastQueue();
         },
         release(token, owner) {
@@ -142,8 +173,29 @@ export function createSlotManager({ max, ttlMs, log = console }) {
         dropOwner(owner) {
             const qi = queue.findIndex(q => q.owner === owner);
             if (qi >= 0) queue.splice(qi, 1);
-            for (const [token, s] of active) if (s.owner === owner) active.delete(token);
+            for (const [token, s] of active) {
+                if (s.owner === owner) {
+                    s.closeDownloads();
+                    s.closeUploads();
+                    active.delete(token);
+                }
+            }
             pump();
+        },
+        hasActiveOwner(owner) {
+            for (const s of active.values()) if (s.owner === owner) return true;
+            return false;
+        },
+        saveFinished(token, ip, result) {
+            if (!token || !result) return;
+            if (finished.size >= FINISHED_MAX) finished.delete(finished.keys().next().value);
+            finished.set(token, { ip: ip || null, result, expiresAt: Date.now() + FINISHED_TTL_MS });
+        },
+        getFinished(token, ip) {
+            const f = token && finished.get(token);
+            if (!f || f.expiresAt < Date.now()) { if (f) finished.delete(token); return null; }
+            if (!f.ip || !ip || f.ip !== ip) return null;
+            return f.result;
         },
         get(token) {
             const s = token && active.get(token);

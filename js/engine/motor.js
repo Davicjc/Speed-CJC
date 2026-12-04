@@ -5,7 +5,7 @@
  * por UDP (WebRTC não existe dentro de workers).
  */
 
-const WORKER_URL = '/js/engine/net-worker.js?v=4';
+const WORKER_URL = '/js/engine/net-worker.js?v=5';
 let worker = null;
 let config = null;
 let conexao = null;
@@ -241,12 +241,18 @@ export async function latenciaAte(url, timeoutMs = 4000) {
 
 /** Grava o resultado (com login, vai para a conta: o cookie de sessão segue junto). */
 export async function salvarResultado(payload) {
-    const { conexao: c } = await preparar();
+    // Usa o connId capturado no início do teste: se o WebSocket caiu no meio do upload e
+    // reconectou depois, o registro de conferência no servidor ainda está no connId original.
+    let connId = payload && payload.connId;
+    if (!connId) {
+        const { conexao: c } = await preparar().catch(() => ({ conexao: null }));
+        connId = c && c.connId;
+    }
     const res = await fetch('/api/results', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-Speed': '1' },
-        body: JSON.stringify({ ...payload, connId: c && c.connId }),
+        body: JSON.stringify({ ...payload, connId }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || 'não foi possível salvar'), { status: res.status, code: data.code });

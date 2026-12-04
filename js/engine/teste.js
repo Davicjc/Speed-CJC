@@ -87,7 +87,7 @@ async function alcanceProtocolos(config) {
 export async function executarTeste({ modo = 'rapido', eventos, sinal }) {
     const ev = { etapa() {}, valor() {}, status() {}, diag() {}, amostra() {}, ...eventos };
     const r = {
-        mode: modo, download: null, upload: null, ping: null, jitter: null, loss: null, bufferbloat: null,
+        mode: modo, connId: null, download: null, upload: null, ping: null, jitter: null, loss: null, bufferbloat: null,
         pingMin: null, pingMax: null, dlWindowMs: null, loadedLatency: { download: null, upload: null },
         advanced: null, erros: [],
     };
@@ -97,7 +97,8 @@ export async function executarTeste({ modo = 'rapido', eventos, sinal }) {
 
     try {
         ev.status('Conectando ao servidor…');
-        const { config } = await M.preparar();
+        const { config, conexao } = await M.preparar();
+        r.connId = (conexao && conexao.connId) || null;
         cancelou();
 
         // 1. latência em repouso (antes da banda: é a referência do bufferbloat)
@@ -131,23 +132,30 @@ export async function executarTeste({ modo = 'rapido', eventos, sinal }) {
             } catch (e) { cancelou(); r.erros.push('download: ' + e.message); }
 
             cancelou();
-            await pausa(500); // deixa as filas da rede e as conexões do download fecharem antes do upload
+            // pausa de acomodação estilo OpenSpeedTest: o servidor já derrubou os downloads em dl-end;
+            // 1,5 s deixa as filas do roteador/ONT/Wi-Fi e o pool TCP do WebKit esvaziarem de verdade.
+            await pausa(1500);
             ev.etapa('upload');
             ev.status('Medindo o upload…');
             const medirUpload = async (opts) => {
-                try { return await M.upload({ token: vaga.token, ...opts }, (x) => { ev.valor('upload', x.mbps, x.progress); ev.amostra('upload', x.mbps); }); }
-                catch (e) { cancelou(); return { erro: e.message }; }
+                try {
+                    return await M.upload({
+                        token: vaga.token,
+                        baselinePing: r.ping,
+                        hintMbps: r.download,
+                        ...opts,
+                    }, (x) => { ev.valor('upload', x.mbps, x.progress); ev.amostra('upload', x.mbps); });
+                } catch (e) { cancelou(); return { erro: e.message }; }
             };
-            let ul = await medirUpload();
-            // Upload que falhou ou saiu muito abaixo do download (envio preso na partida, rede que
-            // engasga com rajadas grandes): repete uma vez por outro mecanismo de envio (XHR, caminho interno
-            // diferente do fetch no WebKit) e fica com a melhor medida.
-            // Só se ainda sobra tempo na vaga do servidor.
-            if ((ul.erro || (r.download >= 20 && ul.mbps < r.download * 0.15)) && Date.now() - vagaEm < 45_000) {
+            let ul = await medirUpload({ transport: 'xhr' });
+            // Upload que falhou ou saiu muito abaixo do download: repete uma vez após drenar a rede
+            // por 2 s usando perfil suave (2 fluxos via fetch, blocos de 2 MiB — outro caminho interno
+            // do navegador e baixa concorrência para roteadores com bufferbloat severo).
+            if ((ul.erro || (r.download >= 10 && ul.mbps < r.download * 0.15)) && !ul.wsDropped && Date.now() - vagaEm < 45_000) {
                 cancelou();
-                await pausa(1000);
+                await pausa(2000);
                 ev.status('Confirmando o upload…');
-                const ul2 = await medirUpload({ transport: 'xhr', safe: true, streams: 3 });
+                const ul2 = await medirUpload({ transport: 'fetch', safe: true, streams: 2 });
                 if (!ul2.erro && (ul.erro || ul2.mbps > ul.mbps)) ul = ul2;
             }
             if (ul.erro) r.erros.push('upload: ' + ul.erro);

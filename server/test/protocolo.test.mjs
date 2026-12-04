@@ -307,3 +307,153 @@ test('conferência guarda as tentativas de upload (mbps e mecanismo) para diagn�
     const v = verifyAgainstServer({ upload: 7, download: null, ping: 5 }, { dlServed: 1e9, uploads: [{ mbps: 1.84, via: 'fetch' }, { mbps: 7.04, via: 'xhr' }] });
     assert.deepEqual(v.uploadAttempts, [{ mbps: 1.8, via: 'fetch' }, { mbps: 7, via: 'xhr' }]);
 });
+
+test('ul-end derruba uploads pendentes na hora e dl-end corta downloads antes da pausa', async () => {
+    const s = await abrirWs();
+    let dlSock, ulSock;
+    try {
+        s.send(JSON.stringify({ type: 'slot-request' }));
+        const v = await proximoJson(s, 'slot-granted');
+        const { hostname, port } = new URL(BASE);
+
+        // 1) dl-end derruba download preso imediatamente
+        dlSock = net.connect(Number(port), hostname);
+        dlSock.on('error', () => {});
+        await new Promise((res) => dlSock.once('connect', res));
+        dlSock.write(`GET /api/download?bytes=${100 * 1024 * 1024}&t=${v.token} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+        dlSock.pause();
+        await new Promise((r) => setTimeout(r, 250));
+        const dlFechou = new Promise((res) => dlSock.once('close', () => res('fechou')));
+        s.send(JSON.stringify({ type: 'dl-end', token: v.token }));
+        dlSock.resume();
+        const dlFim = await Promise.race([
+            dlFechou,
+            new Promise((res) => setTimeout(() => res('aberto'), 4000)),
+        ]);
+        assert.equal(dlFim, 'fechou', 'dl-end deve cortar o download pendente');
+
+        // 2) ul-end derruba POST de upload que ficou pela metade sem deixar conexão zumbi
+        s.send(JSON.stringify({ type: 'ul-begin', token: v.token, via: 'xhr' }));
+        await proximoJson(s, 'ul-ready');
+        ulSock = net.connect(Number(port), hostname);
+        ulSock.on('error', () => {});
+        await new Promise((res) => ulSock.once('connect', res));
+        const totalBody = 16 * 1024 * 1024;
+        ulSock.write(`POST /api/upload?t=${v.token} HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: ${totalBody}\r\n\r\n`);
+        ulSock.write(Buffer.alloc(256 * 1024, 9));
+        await new Promise((r) => setTimeout(r, 200));
+        const ulFechou = new Promise((res) => ulSock.once('close', () => res('fechou')));
+        s.send(JSON.stringify({ type: 'ul-end', token: v.token, graceMs: 0 }));
+        const ulRes = await proximoJson(s, 'ul-result');
+        assert.ok(ulRes.totalBytes >= 256 * 1024, 'contou os bytes que chegaram antes de ul-end');
+        const ulFim = await Promise.race([
+            ulFechou,
+            new Promise((res) => setTimeout(() => res('aberto'), 4000)),
+        ]);
+        assert.equal(ulFim, 'fechou', 'ul-end deve derrubar o upload pendente imediatamente');
+    } finally {
+        if (dlSock) dlSock.destroy();
+        if (ulSock) ulSock.destroy();
+        s.close();
+    }
+});
+
+test('queda do WebSocket no meio do upload preserva a medição e /api/upload-finish recupera por HTTP', async () => {
+    const s = await abrirWs();
+    try {
+        s.send(JSON.stringify({ type: 'hello' }));
+        const { connId: cid } = await proximoJson(s, 'hello');
+        s.send(JSON.stringify({ type: 'slot-request' }));
+        const { token } = await proximoJson(s, 'slot-granted');
+
+        // download rápido + dl-end
+        const dl = await fetch(`${BASE}/api/download?bytes=${2 * 1024 * 1024}&t=${token}`);
+        for await (const _ of dl.body) { /* consome */ }
+        s.send(JSON.stringify({ type: 'dl-end', token }));
+
+        // upload envia alguns blocos e o WS cai antes de ul-end
+        s.send(JSON.stringify({ type: 'ul-begin', token, via: 'xhr' }));
+        await proximoJson(s, 'ul-ready');
+        for (let i = 0; i < 3; i++) {
+            await fetch(`${BASE}/api/upload?t=${token}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: Buffer.alloc(512 * 1024, 5),
+            });
+            await new Promise((r) => setTimeout(r, 80));
+        }
+
+        // derruba o WS abruptamente
+        const fechado = new Promise((res) => s.once('close', res));
+        s.terminate();
+        await fechado;
+        await new Promise((r) => setTimeout(r, 100));
+
+        // fallback HTTP recupera a medida exata que o servidor congelou ao fechar o WS
+        const rec = await fetch(`${BASE}/api/upload-finish?t=${encodeURIComponent(token)}&grace=0`, { method: 'POST' });
+        assert.equal(rec.status, 200);
+        const recData = await rec.json();
+        assert.ok(recData.mbps > 0 && recData.totalBytes >= 3 * 512 * 1024, 'recupera mbps e bytes do servidor');
+        assert.equal(recData.recovered, true);
+
+        // token inválido no /api/upload-finish é recusado com 403
+        const inv = await fetch(`${BASE}/api/upload-finish?t=token-inventado`, { method: 'POST' });
+        assert.equal(inv.status, 403);
+
+        // salvar o resultado com o connId original confere download E upload
+        const save = await fetch(`${BASE}/api/results`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'rapido', connId: cid, download: 50, dlWindowMs: 100, upload: recData.mbps, ping: 8, jitter: 1 }),
+        });
+        assert.equal(save.status, 201);
+        const saved = await save.json();
+        assert.equal(saved.verified, true, 'resultado continua conferido mesmo após queda do WS no upload');
+        assert.ok(Math.abs(saved.upload - recData.mbps) < 1e-6);
+    } finally {
+        try { s.close(); } catch { /* já fechado */ }
+    }
+});
+
+test('/api/upload-finish exige o mesmo IP do dono da vaga', async () => {
+    const outro = await subirServidor({ TRUST_PROXY: '1' });
+    const url = outro.base.replace(/^http/, 'ws') + '/ws';
+    const s = await new Promise((res, rej) => {
+        const w = new WebSocket(url, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+        w.once('open', () => res(w));
+        w.once('error', rej);
+    });
+    try {
+        s.send(JSON.stringify({ type: 'slot-request' }));
+        const { token } = await proximoJson(s, 'slot-granted');
+        s.send(JSON.stringify({ type: 'ul-begin', token, via: 'xhr' }));
+        await proximoJson(s, 'ul-ready');
+        await fetch(`${outro.base}/api/upload?t=${token}`, {
+            method: 'POST',
+            headers: { 'X-Forwarded-For': '203.0.113.10', 'Content-Type': 'application/octet-stream' },
+            body: Buffer.alloc(256 * 1024, 1),
+        });
+        await new Promise((r) => setTimeout(r, 80));
+        await fetch(`${outro.base}/api/upload?t=${token}`, {
+            method: 'POST',
+            headers: { 'X-Forwarded-For': '203.0.113.10', 'Content-Type': 'application/octet-stream' },
+            body: Buffer.alloc(256 * 1024, 1),
+        });
+
+        // outro IP tentando fechar/ler a vaga: 403
+        const outroIp = await fetch(`${outro.base}/api/upload-finish?t=${token}&grace=0`, {
+            method: 'POST', headers: { 'X-Forwarded-For': '203.0.113.99' },
+        });
+        assert.equal(outroIp.status, 403, 'outro IP não pode finalizar a vaga alheia');
+
+        // mesmo IP consegue finalizar e ler a medida
+        const mesmoIp = await fetch(`${outro.base}/api/upload-finish?t=${token}&grace=0`, {
+            method: 'POST', headers: { 'X-Forwarded-For': '203.0.113.10' },
+        });
+        assert.equal(mesmoIp.status, 200);
+        const body = await mesmoIp.json();
+        assert.ok(body.mbps > 0 && body.totalBytes >= 512 * 1024);
+    } finally {
+        s.close();
+        outro.parar();
+    }
+});
