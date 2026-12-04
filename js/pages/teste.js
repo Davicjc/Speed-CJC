@@ -398,7 +398,7 @@ async function mostrarAparelho() {
 async function salvar(r, geo) {
     const aparelho = await coletarAparelho();
     const payload = {
-        mode: r.mode, download: r.download, upload: r.upload, ping: r.ping, jitter: r.jitter, loss: r.loss, bufferbloat: r.bufferbloat,
+        mode: r.mode, connId: r.connId || null, download: r.download, upload: r.upload, ping: r.ping, jitter: r.jitter, loss: r.loss, bufferbloat: r.bufferbloat,
         pingMin: r.pingMin, pingMax: r.pingMax, dlWindowMs: r.dlWindowMs, loadedLatency: r.loadedLatency,
         location: geo,
         device: { type: aparelho.type, os: aparelho.os, osVersion: aparelho.osVersion, browser: aparelho.browser, browserVersion: aparelho.browserVersion, model: aparelho.model, cores: aparelho.cores, ram: aparelho.ram, screen: aparelho.screen },

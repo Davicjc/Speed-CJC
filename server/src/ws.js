@@ -35,6 +35,7 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
     wss.on('connection', (ws, req, ip) => {
         perIp.set(ip, (perIp.get(ip) || 0) + 1);
         ws.isAlive = true;
+        ws.missedPings = 0;
         const ulTimers = new Map();
         const send = (obj) => { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); };
         // identifica esta conexão no registro de medições (conferência do resultado final)
@@ -56,10 +57,22 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
             const s = slots.get(token);
             if (s && s.owner === ws) { measurements.addDownloadBytes(connId, s.dlBytes); s.dlBytes = 0; }
         };
+        const finalizeUpload = (s, token, graceMs) => {
+            const result = s.ulFinish(graceMs);
+            if (result && s.ulRecordedGen !== s.ulGen) {
+                s.ulRecordedGen = s.ulGen;
+                measurements.addUpload(connId, result);
+                slots.saveFinished(token, ip, result);
+            }
+            s.closeUploads();
+            return result;
+        };
 
-        ws.on('pong', () => { ws.isAlive = true; });
+        ws.on('pong', () => { ws.isAlive = true; ws.missedPings = 0; });
 
         ws.on('message', (data, isBinary) => {
+            ws.isAlive = true;
+            ws.missedPings = 0;
             if (!isBinary && data.length && data[0] === 0x70 /* 'p' */) {
                 ws.send(data, { binary: false });
                 return;
@@ -87,7 +100,15 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
                         }
                     }
                     slotTimes.push(now);
-                    slots.request(ws, notify);
+                    slots.request(ws, notify, { ip, connId });
+                    break;
+                }
+                case 'dl-end': {
+                    const s = slots.get(msg.token);
+                    if (s && s.owner === ws) {
+                        s.closeDownloads();
+                        creditDownload(msg.token);
+                    }
                     break;
                 }
                 case 'slot-release':
@@ -100,6 +121,7 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
                     const s = slots.get(msg.token);
                     if (!s || s.owner !== ws) return send({ type: 'error', error: 'vaga inválida' });
                     s.closeDownloads();
+                    creditDownload(msg.token);
                     s.ulReset();
                     s.ulVia = msg.via === 'xhr' ? 'xhr' : 'fetch';
                     stopUl(msg.token);
@@ -111,10 +133,8 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
                     const s = slots.get(msg.token);
                     stopUl(msg.token);
                     if (!s || s.owner !== ws) return send({ type: 'ul-result', error: 'vaga inválida' });
-                    const jaFinalizado = Boolean(s.ul && s.ul.endAt != null);
                     const grace = Math.min(Math.max(Number(msg.graceMs) || 0, 0), 10_000);
-                    const result = s.ulFinish(grace);
-                    if (result && !jaFinalizado) measurements.addUpload(connId, result);
+                    const result = finalizeUpload(s, msg.token, grace);
                     send({ type: 'ul-result', ...(result || { error: 'nenhum byte recebido' }) });
                     break;
                 }
@@ -130,7 +150,15 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
 
         ws.on('close', () => {
             for (const t of ulTimers.values()) clearInterval(t);
-            for (const t of myTokens) creditDownload(t);
+            for (const t of myTokens) {
+                creditDownload(t);
+                const s = slots.get(t);
+                if (s && s.owner === ws) {
+                    if (s.ul && s.ul.start != null && s.ulRecordedGen !== s.ulGen) finalizeUpload(s, t, 3000);
+                    s.closeDownloads();
+                    s.closeUploads();
+                }
+            }
             slots.dropOwner(ws);
             measurements.close(connId);
             const n = (perIp.get(ip) || 1) - 1;
@@ -141,7 +169,12 @@ export function attachWebSocket(server, { slots, clock, measurements, trustProxy
 
     const heartbeat = setInterval(() => {
         for (const ws of wss.clients) {
-            if (!ws.isAlive) { ws.terminate(); continue; }
+            if (!ws.isAlive) {
+                ws.missedPings = (ws.missedPings || 0) + 1;
+                // Não derruba o WS na 1ª falha nem durante medição ativa (o TTL da vaga já limita em 90s):
+                // em redes com bufferbloat o pong pode atrasar durante o upload.
+                if (ws.missedPings >= 2 && !slots.hasActiveOwner(ws)) { ws.terminate(); continue; }
+            }
             ws.isAlive = false;
             ws.ping();
         }

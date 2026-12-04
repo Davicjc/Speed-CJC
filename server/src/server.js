@@ -33,7 +33,7 @@ import { PAGES, resolvePublic, serveFile } from './static.js';
 import { createTestsStore } from './tests-store.js';
 import { createTracer } from './trace.js';
 import { createMtu } from './mtu.js';
-import { CORS, handleDownload, handleUpload } from './transfer.js';
+import { CORS, handleDownload, handleUpload, handleUploadFinish } from './transfer.js';
 import { createUsers } from './users.js';
 import { clientIp, createRateLimiter, fromLocalProxy, ipFamily, isPrivateIp, readJsonBody, sendJson } from './util.js';
 import { createRtcResponder } from './webrtc.js';
@@ -73,6 +73,7 @@ platforms.check().catch((e) => log.warn('[plataformas] checagem inicial falhou:'
 
 const limits = {
     results: createRateLimiter({ max: 120, windowMs: 60 * 60_000 }),
+    uploadFinish: createRateLimiter({ max: 120, windowMs: 60 * 60_000 }),
     rtc: createRateLimiter({ max: 120, windowMs: 60 * 60_000 }),
     trace: createRateLimiter({ max: 60, windowMs: 60 * 60_000 }),
     mtu: createRateLimiter({ max: 60, windowMs: 60 * 60_000 }),
@@ -290,6 +291,10 @@ async function handleApi(req, res, url, ip) {
     if (m === 'OPTIONS') { res.writeHead(204, CORS); res.end(); return; }
     if (p === '/api/download' && m === 'GET') return handleDownload(req, res, url, slots, config.maxTransferBytes);
     if (p === '/api/upload' && m === 'POST') return handleUpload(req, res, url, slots, config.maxTransferBytes);
+    if (p === '/api/upload-finish' && m === 'POST') {
+        if (!limits.uploadFinish.take(ip)) throw err(429, 'muitas tentativas, aguarde um pouco');
+        return handleUploadFinish(req, res, url, slots, measurements, ip);
+    }
 
     if (p === '/api/config' && m === 'GET') {
         return sendJson(res, 200, {
@@ -432,7 +437,7 @@ function publicResult(t) {
 // Proteção contra CSRF: pedidos que mudam algo precisam vir deste site. O
 // cookie de sessão já é SameSite=Lax; isto é a segunda camada. Ficam de fora
 // os pedidos da medição (o upload vai também para os nomes v4./v6.).
-const SEM_CONFERENCIA_ORIGEM = new Set(['/api/upload', '/api/rtc/offer']);
+const SEM_CONFERENCIA_ORIGEM = new Set(['/api/upload', '/api/upload-finish', '/api/rtc/offer']);
 function mesmaOrigem(req) {
     if (req.headers['x-audicom'] === '1') return true;
     const sfs = req.headers['sec-fetch-site'];
