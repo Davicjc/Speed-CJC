@@ -234,13 +234,18 @@
 .tutorial-info h2 { font-size: var(--t-lg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tutorial-info p { color: var(--texto-2); font-size: var(--t-sm); }
 
-/* ---------- Enviar para o Zap: 3 passos grandes ---------- */
-dialog.modal.zap-modal { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; }
-.zap-form { display: grid; gap: 16px; }
+/* ---------- Enviar para o Zap: 3 passos e a conferência ---------- */
+dialog.modal.zap-modal { width: min(720px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(244, 246, 249, 0.22) transparent; }
+dialog.modal.zap-modal:focus { outline: none; }
+.zap-tela h2:focus { outline: none; }
+.zap-tela { display: grid; gap: 18px; padding: 24px 28px 0; }
+.zap-tela[hidden] { display: none; }
+.zap-form { display: grid; gap: 20px; }
 .zap-topo { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .zap-topo h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--t-xl); }
 .zap-topo h2 svg { width: 24px; height: 24px; color: #25D366; }
 .zap-x { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--linha-forte); background: transparent; color: var(--texto-2); display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+.zap-x:hover { color: var(--texto); border-color: rgba(244, 246, 249, 0.35); }
 .zap-x svg { width: 18px; height: 18px; }
 .zap-resumo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: var(--r-md); background: rgba(244, 246, 249, 0.05); border: 1px solid var(--linha); }
 .zap-resumo > div { min-width: 0; }
@@ -249,32 +254,84 @@ dialog.modal.zap-modal { width: min(560px, calc(100% - 24px)); max-height: calc(
 .zap-link { background: none; border: 0; padding: 6px 0; color: var(--azul-claro); font: inherit; font-size: var(--t-sm); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; flex-shrink: 0; }
 .zap-passo { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 10px; }
 .zap-passo legend { display: flex; align-items: center; gap: 10px; padding: 0; margin-bottom: 10px; font-family: var(--fonte-display); font-size: var(--t-lg); font-weight: 600; color: var(--texto); }
+.zap-passo legend label { font: inherit; color: inherit; }
 .zap-passo legend small { font-family: var(--fonte); font-size: var(--t-xs); font-weight: 500; color: var(--texto-3); }
 .zap-num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: var(--t-sm); background: #1E9E50; color: #fff; flex-shrink: 0; }
-.zap-opcoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; width: 100%; }
+.zap-dica { margin: -4px 0 0; font-size: var(--t-xs); color: var(--texto-3); }
+
+/* destinos: uma linha por destino, nome inteiro (até 2 linhas) e o tipo embaixo */
+.zap-opcoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px; width: 100%; }
 .zap-opcao { position: relative; cursor: pointer; display: block; min-width: 0; }
+.zap-opcao:last-child:nth-child(odd) { grid-column: 1 / -1; } /* número ímpar: o último ocupa a linha */
 .zap-opcao input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.zap-opcao span { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 10px 14px; border-radius: var(--r-md); border: 2px solid var(--linha-forte); background: rgba(244, 246, 249, 0.03); font-weight: 600; color: var(--texto-2); overflow-wrap: anywhere; transition: border-color .15s, background-color .15s; }
-.zap-opcao span svg { width: 18px; height: 18px; flex-shrink: 0; }
+.zap-opcao > span { width: 100%; height: 100%; display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 10px; align-items: center; padding: 10px 14px; border-radius: var(--r-md); border: 2px solid var(--linha-forte); background: rgba(244, 246, 249, 0.03); color: var(--texto-2); transition: border-color .15s, background-color .15s; }
+.zap-opcao > span svg { width: 18px; height: 18px; grid-row: span 2; }
+.zap-opcao b { font-weight: 600; line-height: 1.3; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.zap-opcao i { font-style: normal; font-size: var(--t-xs); color: var(--texto-3); }
+.zap-opcao:hover > span { border-color: rgba(244, 246, 249, 0.3); }
 .zap-opcao input:checked + span { border-color: #25D366; background: rgba(37, 211, 102, 0.12); color: var(--texto); }
+.zap-opcao input:checked + span svg { color: #25D366; }
 .zap-opcao input:focus-visible + span { outline: 3px solid var(--ciano); outline-offset: 2px; }
-.zap-foto-botao { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 64px; border-radius: var(--r-md); border: 2px dashed var(--linha-forte); background: rgba(244, 246, 249, 0.03); color: var(--texto); font-weight: 600; cursor: pointer; text-align: center; padding: 10px; }
+
+/* fotos: cada uma numa linha, com o texto opcional ao lado */
+.zap-fotos-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.zap-fotos-lista:empty { display: none; }
+.zap-foto { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px; border-radius: var(--r-md); border: 1px solid var(--linha); background: rgba(244, 246, 249, 0.03); }
+.zap-foto img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; display: block; }
+.zap-foto-texto { display: grid; gap: 6px; min-width: 0; }
+.zap-foto-texto label { font-size: var(--t-sm); font-weight: 600; color: var(--texto); }
+.zap-foto-texto label small { font-weight: 500; color: var(--texto-3); }
+.zap-foto-texto .entrada { min-height: 40px; padding-top: 8px; padding-bottom: 8px; font-size: 16px; }
+.zap-foto-tirar { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--linha); background: transparent; color: var(--texto-3); display: grid; place-items: center; cursor: pointer; }
+.zap-foto-tirar:hover { color: var(--ruim, #ff6b6b); border-color: currentColor; }
+.zap-foto-tirar svg { width: 18px; height: 18px; }
+.zap-foto-botao { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 60px; border-radius: var(--r-md); border: 2px dashed var(--linha-forte); background: rgba(244, 246, 249, 0.03); color: var(--texto); font-weight: 600; cursor: pointer; text-align: center; padding: 10px; }
+.zap-foto-botao[hidden] { display: none; }
 .zap-foto-botao:hover { border-color: rgba(244, 246, 249, 0.35); }
 .zap-foto-botao svg { width: 22px; height: 22px; }
 .zap-foto-botao input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.zap-form .zap-fotos:empty { display: none; }
-.zap-form .zap-fotos { margin-top: 0; }
 .zap-form textarea { min-height: 84px; font-size: 16px; resize: vertical; }
+
+/* rodapé fixo no fim da janela: o botão principal fica sempre à vista */
+.zap-rodape { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 10px; margin: 0 -28px; padding: 14px 28px calc(20px + env(safe-area-inset-bottom)); background: var(--navy-700); border-top: 1px solid var(--linha); }
+.zap-rodape .erro-campo { margin: 0; }
 .zap-gps { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--t-xs); color: var(--texto-3); }
 .zap-gps svg { width: 14px; height: 14px; flex-shrink: 0; }
 .zap-gps.ok { color: var(--ok); }
-.zap-enviar-grande { width: 100%; min-height: 58px; justify-content: center; font-size: 1.1rem; background: #1E9E50; color: #fff; border: 0; box-shadow: 0 12px 30px -12px rgba(37, 211, 102, 0.75); }
+.zap-enviar-grande { width: 100%; min-height: 56px; justify-content: center; gap: 10px; font-size: 1.05rem; background: #1E9E50; color: #fff; border: 0; box-shadow: 0 12px 30px -12px rgba(37, 211, 102, 0.75); }
 .zap-enviar-grande:hover:not(:disabled) { background: #22B35B; color: #fff; }
 .zap-enviar-grande svg { width: 22px; height: 22px; }
+.zap-decidir { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; }
+.zap-voltar { min-height: 56px; justify-content: center; gap: 8px; background: transparent; color: var(--texto); border: 1px solid var(--linha-forte); }
+.zap-voltar:hover:not(:disabled) { background: rgba(244, 246, 249, 0.06); }
+.zap-voltar svg { width: 18px; height: 18px; }
+
+/* conferência: as mensagens como vão aparecer no WhatsApp */
+.zap-para { margin: -6px 0 0; font-size: var(--t-sm); color: var(--texto-2); }
+.zap-para strong { color: var(--texto); }
+.zap-chat { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 16px; border-radius: var(--r-lg); background: #0B141A; border: 1px solid var(--linha); }
+.zap-chat:focus-visible { outline: 3px solid var(--ciano); outline-offset: 2px; }
+.zap-balao { max-width: min(100%, 520px); padding: 8px 10px; border-radius: 10px 2px 10px 10px; background: #005C4B; color: #E9EDEF; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.zap-balao span { display: block; }
+.zap-balao code { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 0.92em; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.22); }
+.zap-balao .zap-cita { padding-left: 8px; border-left: 3px solid rgba(233, 237, 239, 0.35); color: rgba(233, 237, 239, 0.88); }
+.zap-balao-texto { position: relative; }
+.zap-balao-texto.recolhido .zap-balao-corpo { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.zap-ver-tudo { display: block; margin: 6px 0 0 auto; padding: 4px 0; background: none; border: 0; color: #7FE3B8; font: inherit; font-size: var(--t-xs); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.zap-balao-foto { width: min(100%, 300px); padding: 4px 4px 8px; }
+.zap-balao-foto img { width: 100%; max-height: 240px; object-fit: cover; border-radius: 7px; display: block; margin-bottom: 6px; }
+.zap-balao-foto > div { padding: 0 6px; }
+
 @media (max-width: 560px) {
     dialog.modal.zap-modal { width: 100%; max-width: 100%; max-height: 94dvh; margin: auto 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
-    .zap-form { padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+    .zap-tela { padding: 18px 16px 0; }
+    .zap-rodape { margin: 0 -16px; padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); }
     .zap-opcoes { grid-template-columns: minmax(0, 1fr); }
+    .zap-foto { position: relative; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; }
+    .zap-foto img { width: 56px; height: 56px; }
+    .zap-foto-texto label { padding-right: 34px; }
+    .zap-foto-tirar { position: absolute; top: 4px; right: 4px; width: 34px; height: 34px; border: 0; }
+    .zap-chat { padding: 12px 10px; }
 }
 .grade-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 480px) { .grade-2 { grid-template-columns: minmax(0, 1fr); } }

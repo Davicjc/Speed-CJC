@@ -4,7 +4,8 @@
 // os grupos e contatos permitidos e o destino padrão. Conectar, desconectar e
 // mudar destinos pedem a senha de novo (o QR dá acesso à conta do WhatsApp).
 //
-// Técnico (/api/tecnico/zap…): enviar um teste guardado, com fotos, para um dos
+// Técnico (/api/tecnico/zap…): ver a prévia e enviar um teste guardado, com fotos
+// (cada uma pode levar um texto curto do técnico), para um dos
 // destinos permitidos. O texto é montado AQUI, a partir do teste no banco
 // (nunca um texto livre do navegador), e o técnico só escolhe entre os
 // destinos que a administração liberou: o WhatsApp da empresa não vira
@@ -20,6 +21,14 @@ const err = (status, message, code) => Object.assign(new Error(message), { statu
 const MAX_FOTOS = 6;
 const MAX_FOTO = 3 * 1024 * 1024;
 const MAX_MINIATURA = 24 * 1024;
+const MAX_TEXTO_FOTO = 300;
+// texto digitado pelo técnico: sem espaços nas pontas e cortado no limite; `umaLinha`
+// junta quebras de linha (a legenda da foto fica com a contagem em cima e o texto embaixo)
+const textoLivre = (v, max, umaLinha = false) => {
+    if (typeof v !== 'string') return null;
+    const limpo = (umaLinha ? v.replace(/\s+/g, ' ') : v).trim().slice(0, max);
+    return limpo || null;
+};
 const ehJpeg = (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 
 function base64(valor, max) {
@@ -32,9 +41,56 @@ function base64(valor, max) {
 
 export function createZapRoutes({ authn, users, store, zap, config, siteOrigin, createRateLimiter, log = console }) {
     const envios = createRateLimiter({ max: 30, windowMs: 60 * 60_000 });
+    const previas = createRateLimiter({ max: 120, windowMs: 60 * 60_000 });
     let relatorio = null;
     const modulo = async () => (relatorio = relatorio || await import(pathToFileURL(path.join(config.staticDir, 'js/ui/relatorio.js')).href));
     const quem = (p) => ({ uid: p.id, email: p.email, name: p.name });
+
+    /**
+     * Monta o envio (texto principal + legendas das fotos) a partir do teste no
+     * banco. Usada pela prévia e pelo envio, para a prévia mostrar exatamente o
+     * que vai sair. Não grava nada: quem envia é que guarda o atendimento.
+     * Na prévia as fotos vêm sem imagem (só a quantidade e o texto de cada uma).
+     */
+    async function montarEnvio(body, profile, req, previa) {
+        const t = typeof body.teste === 'string' && /^[0-9A-Za-z]{15}$/.test(body.teste) ? store.get(body.teste) : null;
+        if (!t) throw err(404, 'Teste não encontrado.');
+        const { destinos } = zap.destinos();
+        const destino = destinos.find((d) => d.jid === body.destino);
+        if (!destino) throw err(400, 'Escolha um dos destinos liberados pela administração.');
+        const fotos = Array.isArray(body.fotos) ? body.fotos : [];
+        if (fotos.length > MAX_FOTOS) throw err(400, `No máximo ${MAX_FOTOS} fotos por envio.`);
+        // dados do atendimento: os da janela de envio valem (e ficam guardados no teste)
+        const veio = body.atendimento && typeof body.atendimento === 'object' ? body.atendimento : {};
+        const planoVeio = Number(veio.plano);
+        const salvo = t.atendimento || {};
+        const at = {
+            cliente: textoLivre(veio.cliente, 80) ?? salvo.cliente ?? null,
+            plano: Number.isFinite(planoVeio) && planoVeio > 0 && planoVeio <= 100_000 ? Math.round(planoVeio) : salvo.plano ?? null,
+            obs: textoLivre(veio.obs, 500) ?? textoLivre(body.obs, 500) ?? salvo.obs ?? null,
+            codigo: /^\d{1,9}$/.test(String(veio.codigo ?? '')) ? Number(veio.codigo) : salvo.codigo ?? null,
+        };
+        const temAt = at.cliente || at.plano || at.obs || at.codigo != null;
+        const mudouAt = temAt && JSON.stringify(at) !== JSON.stringify(t.atendimento || null);
+        const teste = { ...t, atendimento: temAt ? at : null };
+        const ocultar = zap.ocultar();
+        const imagens = fotos.map((f, i) => {
+            // texto opcional do técnico para esta foto: vai abaixo da contagem, numa linha só
+            const texto = textoLivre(f && f.texto, MAX_TEXTO_FOTO, true);
+            const legenda = `📸 *Foto ${i + 1} de ${fotos.length}* · \`${t.protocol}\`${at.cliente && !ocultar.includes('atendimento') ? ` · ${at.cliente}` : ''}${texto ? `\n${texto}` : ''}`;
+            if (previa) return { legenda, texto };
+            const imagem = base64(f && f.imagem, MAX_FOTO);
+            if (!imagem) throw err(400, `A foto ${i + 1} não é uma imagem JPEG válida (ou passa de 3 MB).`);
+            const mini = base64(f && f.miniatura, MAX_MINIATURA);
+            return { imagem: imagem.toString('base64'), miniatura: mini ? mini.toString('base64') : null, legenda, texto };
+        });
+        const link = `${siteOrigin(req)}/r/${t.id}`;
+        const mensagem = (await modulo()).textoZap(teste, {
+            link, plano: at.plano || null, empresa: config.serverName || 'Audicom Telecom', tom: 'tecnico', ocultar,
+            envio: { por: `${profile.name} (${profile.email})`, conta: t.user ? `${t.user.name || '–'} (${t.user.email || '–'})` : null, fotos: imagens.length },
+        });
+        return { t, destino, at, mudouAt, imagens, mensagem };
+    }
 
     return async function handleZap(req, res, url, ip) {
         const p = url.pathname;
@@ -113,50 +169,20 @@ export function createZapRoutes({ authn, users, store, zap, config, siteOrigin, 
             const { destinos, padrao } = zap.destinos();
             return sendJson(res, 200, { pronto: zap.pronto(), estado: zap.estado().estado, destinos, padrao }), true;
         }
-        if (p === '/api/tecnico/zap/enviar' && m === 'POST') {
+        if ((p === '/api/tecnico/zap/enviar' || p === '/api/tecnico/zap/previa') && m === 'POST') {
             const { profile } = authn.requireTecnico(req, ip);
-            if (!envios.take(profile.id)) throw err(429, 'Muitos envios na última hora. Aguarde um pouco.');
-            const body = await readJsonBody(req, 26 * 1024 * 1024);
-            const t = typeof body.teste === 'string' && /^[0-9A-Za-z]{15}$/.test(body.teste) ? store.get(body.teste) : null;
-            if (!t) throw err(404, 'Teste não encontrado.');
-            const { destinos } = zap.destinos();
-            const destino = destinos.find((d) => d.jid === body.destino);
-            if (!destino) throw err(400, 'Escolha um dos destinos liberados pela administração.');
-            const fotos = Array.isArray(body.fotos) ? body.fotos : [];
-            if (fotos.length > MAX_FOTOS) throw err(400, `No máximo ${MAX_FOTOS} fotos por envio.`);
-            // dados do atendimento: os da janela de envio valem (e ficam guardados no teste)
-            const texto = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
-            const veio = body.atendimento && typeof body.atendimento === 'object' ? body.atendimento : {};
-            const planoVeio = Number(veio.plano);
-            const at = {
-                cliente: texto(veio.cliente, 80) ?? (t.atendimento || {}).cliente ?? null,
-                plano: Number.isFinite(planoVeio) && planoVeio > 0 && planoVeio <= 100_000 ? Math.round(planoVeio) : (t.atendimento || {}).plano ?? null,
-                obs: texto(veio.obs, 500) ?? texto(body.obs, 500) ?? (t.atendimento || {}).obs ?? null,
-                codigo: /^\d{1,9}$/.test(String(veio.codigo ?? '')) ? Number(veio.codigo) : (t.atendimento || {}).codigo ?? null,
-            };
-            const temAt = at.cliente || at.plano || at.obs || at.codigo != null;
-            if (temAt && JSON.stringify(at) !== JSON.stringify(t.atendimento || null)) store.setAtendimento(t.id, at);
-            t.atendimento = temAt ? at : null;
-            const ocultar = zap.ocultar();
-            const imagens = fotos.map((f, i) => {
-                const imagem = base64(f && f.imagem, MAX_FOTO);
-                if (!imagem) throw err(400, `A foto ${i + 1} não é uma imagem JPEG válida (ou passa de 3 MB).`);
-                const mini = base64(f && f.miniatura, MAX_MINIATURA);
-                return {
-                    imagem: imagem.toString('base64'),
-                    miniatura: mini ? mini.toString('base64') : null,
-                    legenda: `📸 *Foto ${i + 1} de ${fotos.length}* · \`${t.protocol}\`${at.cliente && !ocultar.includes('atendimento') ? ` · ${at.cliente}` : ''}`,
-                };
-            });
-            const link = `${siteOrigin(req)}/r/${t.id}`;
-            const mensagem = (await modulo()).textoZap(t, {
-                link, plano: at.plano || null, empresa: config.serverName || 'Audicom Telecom', tom: 'tecnico', ocultar,
-                envio: { por: `${profile.name} (${profile.email})`, conta: t.user ? `${t.user.name || '–'} (${t.user.email || '–'})` : null, fotos: imagens.length },
-            });
-            await zap.enviar(destino.jid, mensagem, imagens);
-            users.audit({ actor: quem(profile), action: 'enviou teste para o WhatsApp', detail: { protocolo: t.protocol, destino: destino.nome, fotos: imagens.length, cliente: at.cliente || null }, ip });
-            log.info(`[whatsapp] ${t.protocol} enviado para "${destino.nome}" por ${profile.email} (${imagens.length} foto(s))`);
-            return sendJson(res, 200, { ok: true, destino: destino.nome, fotos: imagens.length }), true;
+            const previa = p.endsWith('/previa');
+            if (!(previa ? previas : envios).take(profile.id)) throw err(429, previa ? 'Muitas prévias seguidas. Aguarde um pouco.' : 'Muitos envios na última hora. Aguarde um pouco.');
+            const body = await readJsonBody(req, previa ? 64 * 1024 : 26 * 1024 * 1024);
+            const e = await montarEnvio(body, profile, req, previa);
+            // prévia: o mesmo texto e as mesmas legendas que vão sair, sem enviar nem guardar nada
+            if (previa) return sendJson(res, 200, { destino: e.destino.nome, mensagem: e.mensagem, legendas: e.imagens.map((f) => f.legenda) }), true;
+            if (e.mudouAt) store.setAtendimento(e.t.id, e.at);
+            await zap.enviar(e.destino.jid, e.mensagem, e.imagens);
+            const comTexto = e.imagens.filter((f) => f.texto).length;
+            users.audit({ actor: quem(profile), action: 'enviou teste para o WhatsApp', detail: { protocolo: e.t.protocol, destino: e.destino.nome, fotos: e.imagens.length, fotosComTexto: comTexto, cliente: e.at.cliente || null }, ip });
+            log.info(`[whatsapp] ${e.t.protocol} enviado para "${e.destino.nome}" por ${profile.email} (${e.imagens.length} foto(s)${comTexto ? `, ${comTexto} com texto` : ''})`);
+            return sendJson(res, 200, { ok: true, destino: e.destino.nome, fotos: e.imagens.length }), true;
         }
         return false;
     };
