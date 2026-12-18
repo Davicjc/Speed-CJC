@@ -14,6 +14,19 @@ const JID_GRUPO = /^\d{5,30}(-\d{5,15})?@g\.us$/;
 const JID_CONTATO = /^\d{10,15}@s\.whatsapp\.net$/;
 export const jidValido = (jid) => typeof jid === 'string' && (JID_GRUPO.test(jid) || JID_CONTATO.test(jid));
 
+/**
+ * Celular brasileiro com e sem o 9 da frente: muitos números (DDD 34 inclusive)
+ * ficaram registrados no WhatsApp sem o 9, então "55 34 9xxxx-xxxx" pode estar
+ * lá como "55 34 xxxx-xxxx" (e vice-versa).
+ */
+export function variantesBr(numero) {
+    const d = String(numero || '').replace(/\D/g, '');
+    if (!d.startsWith('55')) return [d];
+    if (d.length === 13 && d[4] === '9') return [d, d.slice(0, 4) + d.slice(5)];
+    if (d.length === 12 && /[6-9]/.test(d[4])) return [d, d.slice(0, 4) + '9' + d.slice(4)];
+    return [d];
+}
+
 export function createZap({ db, dataDir, log = console }) {
     const pasta = path.join(dataDir, 'whatsapp');
     const ler = (chave, padrao) => { const r = db.get('SELECT valor FROM ajustes WHERE chave = ?', chave); try { return r ? JSON.parse(r.valor) : padrao; } catch { return padrao; } };
@@ -103,7 +116,14 @@ export function createZap({ db, dataDir, log = console }) {
             atual = { estado: 'desligado' };
         },
         grupos: () => chamar('grupos'),
-        contato: (numero) => chamar('contato', { numero }),
+        /** Acha o contato no WhatsApp tentando o número com e sem o 9 (celular brasileiro). */
+        async contato(numero) {
+            for (const n of variantesBr(numero)) {
+                const r = await chamar('contato', { numero: n });
+                if (r && r.jid) return r;
+            }
+            return null;
+        },
         enviar: (destino, texto, imagens = []) => chamar('enviar', { destino, texto, imagens }, 180_000),
         parar() { clearTimeout(reinicio); if (proc) { proc.removeAllListeners('exit'); try { proc.kill(); } catch { /* ok */ } } },
     };

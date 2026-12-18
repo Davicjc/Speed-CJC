@@ -90,3 +90,11 @@ test('WhatsApp desligado: avisa, sem enviar nada', () => {
     assert.equal(sz.disponivel(), false);
     assert.throws(() => sz.pedir({ login: 'ana@teste.local', ip: '3.3.3.3' }), /não está disponível/);
 });
+
+test('celular brasileiro: tenta com e sem o 9 da frente', async () => {
+    const { variantesBr } = await import('../src/zap.js');
+    assert.deepEqual(variantesBr('5534991234567'), ['5534991234567', '553491234567'], 'com o 9: tenta também sem');
+    assert.deepEqual(variantesBr('553491234567'), ['553491234567', '5534991234567'], 'sem o 9: tenta também com');
+    assert.deepEqual(variantesBr('+55 (34) 3212-3456'), ['553432123456'], 'fixo não ganha 9');
+    assert.deepEqual(variantesBr('14155550100'), ['14155550100'], 'número de fora fica como está');
+});
