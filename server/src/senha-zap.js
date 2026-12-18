@@ -56,12 +56,13 @@ export function createSenhaZap({ users, zap, createRateLimiter, nomeSite = 'Test
     }
     const podeUsar = (u) => !!u && !u.disabled && !!u.phone && !users.isOwner(u);
 
-    function mandar(u, texto) {
+    function mandar(u, texto, oque) {
         (async () => {
             const c = await zap.contato(digitos(u.phone));
-            if (!c || !c.jid) { log.warn(`[senha-zap] o número da conta ${u.email} não tem WhatsApp`); return; }
+            if (!c || !c.jid) { log.warn(`[senha-zap] ${oque}: o número da conta ${u.email} não foi achado no WhatsApp (nem com nem sem o 9)`); return; }
             await zap.enviar(c.jid, texto);
-        })().catch((e) => log.warn(`[senha-zap] não deu para enviar para ${u.email}: ${e.message}`));
+            log.info(`[senha-zap] ${oque}: enviado para o WhatsApp da conta ${u.email}`);
+        })().catch((e) => log.warn(`[senha-zap] ${oque}: não deu para enviar para ${u.email}: ${e.message}`));
     }
 
     /** Pede um código. Não diz se a conta existe: quem chama responde sempre igual. */
@@ -76,8 +77,8 @@ export function createSenhaZap({ users, zap, createRateLimiter, nomeSite = 'Test
         if (!limites.total.take('todos')) { log.warn('[senha-zap] limite geral de códigos por hora atingido'); return; }
         const codigo = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
         codigos.set(u.id, { hash: hmac(u.id, codigo), expira: Date.now() + VALIDADE_MS, tentativas: 0, criado: Date.now() });
-        mandar(u, `🔐 *${nomeSite}*\n\nSeu código para criar uma nova senha é:\n\n*${codigo}*\n\nVale por 10 minutos. Não passe este código para ninguém, nem para quem disser que é do suporte.\n\nSe não foi você que pediu, ignore esta mensagem: sua senha continua a mesma.`);
-        log.info(`[senha-zap] código enviado para o WhatsApp da conta ${u.email} (${ip})`);
+        log.info(`[senha-zap] código pedido para a conta ${u.email} (${ip})`);
+        mandar(u, `🔐 *${nomeSite}*\n\nSeu código para criar uma nova senha é:\n\n*${codigo}*\n\nVale por 10 minutos. Não passe este código para ninguém, nem para quem disser que é do suporte.\n\nSe não foi você que pediu, ignore esta mensagem: sua senha continua a mesma.`, 'código');
     }
 
     /** Confere o código; certo, devolve a conta (e o código deixa de valer). */
@@ -101,7 +102,7 @@ export function createSenhaZap({ users, zap, createRateLimiter, nomeSite = 'Test
     /** Aviso no WhatsApp da pessoa de que a senha mudou (quem não pediu fica sabendo). */
     function avisarTroca(u, { porAdmin = false } = {}) {
         if (!u || !u.phone || !conectado()) return;
-        mandar(u, `🔐 *${nomeSite}*\n\nA senha da sua conta (${u.email}) foi trocada agora há pouco${porAdmin ? ' por um administrador' : ''}.\n\nSe não foi você, fale com o suporte.`);
+        mandar(u, `🔐 *${nomeSite}*\n\nA senha da sua conta (${u.email}) foi trocada agora há pouco${porAdmin ? ' por um administrador' : ''}.\n\nSe não foi você, fale com o suporte.`, 'aviso de senha trocada');
     }
 
     return { disponivel, conta, pedir, conferir, avisarTroca };
