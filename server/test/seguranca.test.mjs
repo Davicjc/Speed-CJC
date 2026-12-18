@@ -272,6 +272,24 @@ test('WhatsApp: só admin conecta e escolhe destinos; técnico só envia para de
     const off = await est.navB.post('/api/tecnico/zap/enviar', { teste: est.testeA, destino: '120363000000000000@g.us', fotos: [{ imagem: jpeg }] });
     assert.equal(off.status, 503, 'desconectado: falha avisando, sem derrubar nada');
     assert.equal((await fetch(`${BASE}/api/health`)).status, 200, 'o site segue no ar');
+
+    // conferência antes de enviar: o mesmo texto que vai sair, com o texto opcional de cada foto
+    assert.equal((await est.navC.post('/api/tecnico/zap/previa', { teste: est.testeA, destino: '120363000000000000@g.us' })).status, 403, 'cliente comum não vê a prévia');
+    assert.equal((await est.navB.post('/api/tecnico/zap/previa', { teste: est.testeA, destino: '5511988887777@s.whatsapp.net' })).status, 400, 'prévia também só para destino liberado');
+    const pv = await est.navB.post('/api/tecnico/zap/previa', {
+        teste: est.testeA, destino: '120363000000000000@g.us',
+        atendimento: { cliente: 'Cliente Fictício', obs: 'troca de conector' },
+        fotos: [{ texto: '  ONU nova\nna sala  ' }, {}, { texto: 'x'.repeat(400) }],
+    });
+    assert.equal(pv.status, 200);
+    assert.equal(pv.body.destino, 'Suporte');
+    assert.match(pv.body.mensagem, /Cliente Fictício/);
+    assert.match(pv.body.mensagem, /troca de conector/);
+    assert.equal(pv.body.legendas.length, 3);
+    assert.match(pv.body.legendas[0], /^📸 \*Foto 1 de 3\* · `[^`]+` · Cliente Fictício\nONU nova na sala$/, 'texto da foto vai embaixo da contagem, numa linha só');
+    assert.doesNotMatch(pv.body.legendas[1], /\n/, 'foto sem texto fica só com a contagem');
+    assert.equal(pv.body.legendas[2].split('\n')[1].length, 300, 'texto da foto tem limite');
+    assert.equal((await est.navB.get('/api/tecnico/tests/' + est.testeA)).body.atendimento?.cliente === 'Cliente Fictício', false, 'a prévia não grava nada no teste');
     srv.admin('sem-tecnico', B.email);
 });
 
