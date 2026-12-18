@@ -49,7 +49,7 @@ fi
 
 passo "1. Pacotes do sistema"
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl git gnupg iproute2 mtr-tiny tcpdump >/dev/null
+apt-get install -y -qq ca-certificates curl git gnupg iproute2 iputils-ping mtr-tiny tcpdump >/dev/null
 verde "  ✓ git, curl, mtr (rota) e tcpdump (diagnóstico de NAT)"
 
 passo "2. Node.js 22"
